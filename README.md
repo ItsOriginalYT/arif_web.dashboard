@@ -1,3 +1,8 @@
+# This is a vibe coded project.
+As I do not know how to fully code (only partially), this project was made mostly with generative AI (ChatGPT 6.1).
+
+This project is also NOT for public usage. This is just a personal project.
+
 # Arif WebDashboard
 
 Self-hosted historical telemetry, simulated and authorized live telemetry, private chat, personal settings, and administration for ADAM-SERVER-1. One Node.js process serves the UI and API. SQLite stores accounts, chat attachments, configuration revisions, profiles, and the audit log.
