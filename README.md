@@ -82,7 +82,9 @@ node server.mjs
 
 Save [the LAN launcher](Start-ArifWebDashboard-LAN.ps1) in the folder where you want the dashboard installed. It checks GitHub's `default` branch and downloads the repository if local `version.yml` is missing, its integer `version` is smaller, or the remote `force-update` flag is true. The legacy remote `always_update` flag also works; `force-update` takes precedence when both are present. The local force flag never triggers an update.
 
-The launcher uses `git pull --ff-only` for Git checkouts and downloads an archive for other installations. Local configuration, accounts and chat data stay in their installation paths. Caddy can be supplied via `lan.caddy_path`, `-CaddyPath`, `caddy.exe`, or the repository's `caddy_windows_amd64.exe`. [Caddy installation](https://caddyserver.com/docs/install#static-binaries)
+The launcher asks before installing missing prerequisites. For Node.js, it downloads the latest LTS Windows installer from nodejs.org, checks its SHA-256 checksum, opens the setup window, then continues after setup. Git is needed only to update an existing Git checkout; the launcher offers installation through WinGet or the official Git for Windows installer when WinGet is unavailable. Declining or cancelling a required installation stops the launcher. [Node.js downloads](https://nodejs.org/en/download) · [Git for Windows](https://git-scm.com/install/windows)
+
+The launcher uses `git pull --ff-only` for Git checkouts and downloads an archive for other installations. Local configuration, accounts and chat data stay in their installation paths. It uses `caddy_windows_amd64.exe` from the repository. If Caddy is missing, it asks to download that bundled file again and checks it against GitHub's file checksum. Caddy can also be supplied via `lan.caddy_path`, `-CaddyPath`, or `caddy.exe`. [Caddy installation](https://caddyserver.com/docs/install#static-binaries)
 
 ~~~powershell
 .\Start-ArifWebDashboard-LAN.ps1

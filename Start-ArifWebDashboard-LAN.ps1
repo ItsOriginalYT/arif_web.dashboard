@@ -1,4 +1,4 @@
-# Requires Node.js with built-in SQLite support and Caddy 2.
+# Prompts to install missing Node.js, Git (for Git checkouts), and bundled Caddy.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$ProjectDirectory = $PSScriptRoot,
@@ -15,6 +15,166 @@ param(
 $ErrorActionPreference = 'Stop'
 $repository = 'https://github.com/ItsOriginalYT/arif_web.dashboard.git'
 $branch = 'default'
+
+function Confirm-Install([string]$Message) {
+    return (Read-Host "$Message [y/N]").Trim() -in @('y', 'yes')
+}
+
+function Find-Dependency([string]$Executable) {
+    $command = Get-Command $Executable -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) { return $command.Source }
+    $locations = @([Environment]::GetEnvironmentVariable('Path', 'Machine'),
+        [Environment]::GetEnvironmentVariable('Path', 'User'))
+    if ($Executable -eq 'node.exe') {
+        $locations += @((Join-Path $env:ProgramFiles 'nodejs'), (Join-Path $env:LOCALAPPDATA 'Programs\nodejs'))
+    }
+    if ($Executable -eq 'git.exe') { $locations += (Join-Path $env:ProgramFiles 'Git\cmd') }
+    foreach ($location in $locations) {
+        foreach ($directory in ($location -split ';')) {
+            if (!$directory.Trim()) { continue }
+            $expanded = [Environment]::ExpandEnvironmentVariables($directory.Trim().Trim('"'))
+            $candidate = Join-Path $expanded $Executable
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (Resolve-Path -LiteralPath $candidate).Path }
+        }
+    }
+    return $null
+}
+
+function Get-InstallerHash([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($algorithm.ComputeHash($stream)) -replace '-', '') }
+    finally { $algorithm.Dispose(); $stream.Dispose() }
+}
+
+function Install-Node {
+    # Official MSI fallback also works on LTSC systems without Microsoft Store/WinGet.
+    $architecture = $env:PROCESSOR_ARCHITEW6432
+    if (!$architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
+    $platform = switch ($architecture) {
+        'AMD64' { 'x64' }
+        'ARM64' { 'arm64' }
+        default { throw 'The automatic Node.js installer requires 64-bit Windows.' }
+    }
+    $releases = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 30
+    $release = $releases | Where-Object { $_.lts -and "win-$platform-msi" -in $_.files } | Select-Object -First 1
+    if (!$release -or $release.version -notmatch '^v\d+\.\d+\.\d+$') { throw 'Could not find the official Node.js LTS installer.' }
+    $filename = "node-$($release.version)-$platform.msi"
+    $origin = "https://nodejs.org/dist/$($release.version)"
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ('arif-node-install-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    try {
+        $installer = Join-Path $stage $filename
+        Write-Host "Downloading Node.js $($release.version) from nodejs.org..."
+        Invoke-WebRequest -UseBasicParsing -Uri "$origin/$filename" -OutFile $installer -TimeoutSec 180
+        $checksums = (Invoke-WebRequest -UseBasicParsing -Uri "$origin/SHASUMS256.txt" -TimeoutSec 30).Content
+        $checksumLine = $checksums -split '\r?\n' | Where-Object {
+            $_ -match ('^[a-fA-F0-9]{64}\s+' + [regex]::Escape($filename) + '$')
+        } | Select-Object -First 1
+        if (!$checksumLine -or (Get-InstallerHash $installer) -ine ($checksumLine -split '\s+')[0]) {
+            throw 'The Node.js installer checksum did not match. Installation was stopped.'
+        }
+        Write-Host 'Complete the Node.js setup window. Windows may ask for administrator approval.'
+        $setup = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+            -ArgumentList @('/i', ('"{0}"' -f $installer), '/norestart') -Wait -PassThru
+        if ($setup.ExitCode -notin @(0, 3010)) { throw "Node.js setup was cancelled or failed (code $($setup.ExitCode))." }
+        if ($setup.ExitCode -eq 3010) { Write-Host 'Node.js setup requests a Windows restart when convenient.' }
+    }
+    finally {
+        $resolved = (Resolve-Path -LiteralPath $stage).Path
+        if ($resolved -ne $stage -or [IO.Path]::GetDirectoryName($resolved) -ne [IO.Path]::GetTempPath().TrimEnd('\')) {
+            throw 'Unexpected temporary installer directory.'
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
+
+function Ensure-Dependency([string]$Executable, [string]$Name, [string]$PackageId) {
+    $installed = Find-Dependency $Executable
+    if ($installed) { return $installed }
+    if (!(Confirm-Install "$Name is missing. Install it now?")) {
+        throw "$Name is required for this operation. Installation was declined."
+    }
+    if ($Executable -eq 'node.exe') {
+        Install-Node
+    }
+    else {
+        $winget = Find-Dependency 'winget.exe'
+        if ($winget) {
+            Write-Host "Installing $Name. Complete any installer or Windows approval prompts."
+            & $winget install --id $PackageId --exact --source winget --interactive --no-upgrade | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "$Name installation failed or was cancelled. See the installer output above." }
+        }
+        else {
+            Install-Git
+        }
+    }
+    $installed = Find-Dependency $Executable
+    if (!$installed) { throw "$Name was not found after setup. Finish installing it and run this launcher again." }
+    return $installed
+}
+
+function Install-Git {
+    $architecture = $env:PROCESSOR_ARCHITEW6432
+    if (!$architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
+    $suffix = switch ($architecture) {
+        'AMD64' { '64-bit' }
+        'ARM64' { 'arm64' }
+        default { throw 'The automatic Git installer requires 64-bit Windows.' }
+    }
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest' -TimeoutSec 30
+    $asset = $release.assets | Where-Object { $_.name -match ("^Git-[0-9.]+-$suffix\.exe$") } | Select-Object -First 1
+    if (!$asset -or $asset.digest -notmatch '^sha256:([a-f0-9]{64})$') { throw 'The official Git installer checksum is unavailable.' }
+    $expected = $Matches[1]
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ('arif-git-install-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    try {
+        $installer = Join-Path $stage $asset.name
+        Write-Host 'Downloading the official Git for Windows installer...'
+        Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $installer -TimeoutSec 180
+        if ((Get-InstallerHash $installer) -ine $expected) {
+            throw 'The Git installer checksum did not match. Installation was stopped.'
+        }
+        Write-Host 'Complete the Git setup window. Windows may ask for administrator approval.'
+        $setup = Start-Process -FilePath $installer -ArgumentList '/NORESTART' -Wait -PassThru
+        if ($setup.ExitCode -ne 0) { throw "Git setup was cancelled or failed (code $($setup.ExitCode))." }
+    }
+    finally {
+        $resolved = (Resolve-Path -LiteralPath $stage).Path
+        if ($resolved -ne $stage -or [IO.Path]::GetDirectoryName($resolved) -ne [IO.Path]::GetTempPath().TrimEnd('\')) {
+            throw 'Unexpected temporary installer directory.'
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
+
+function Install-BundledCaddy {
+    if (!(Confirm-Install 'Caddy is missing. Download the bundled Caddy executable from this repository?')) {
+        throw 'Caddy is required to serve HTTPS. Download was declined.'
+    }
+    $target = Join-Path $ProjectDirectory 'caddy_windows_amd64.exe'
+    $pending = Join-Path $ProjectDirectory ('caddy-download-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        $metadata = Invoke-RestMethod -Uri "https://api.github.com/repos/ItsOriginalYT/arif_web.dashboard/contents/caddy_windows_amd64.exe?ref=$branch" -TimeoutSec 30
+        if ($metadata.sha -notmatch '^[a-f0-9]{40}$') { throw 'The bundled Caddy checksum is unavailable.' }
+        Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/ItsOriginalYT/arif_web.dashboard/$branch/caddy_windows_amd64.exe" -OutFile $pending -TimeoutSec 180
+        $bytes = [IO.File]::ReadAllBytes($pending)
+        $header = [Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)" + [char]0)
+        $hash = [Security.Cryptography.SHA1]::Create()
+        try {
+            $hash.TransformBlock($header, 0, $header.Length, $header, 0) | Out-Null
+            $hash.TransformFinalBlock($bytes, 0, $bytes.Length) | Out-Null
+            $actual = ([BitConverter]::ToString($hash.Hash) -replace '-', '').ToLowerInvariant()
+        }
+        finally { $hash.Dispose() }
+        if ($actual -ne $metadata.sha) { throw 'The bundled Caddy checksum did not match. Run the launcher again.' }
+        Move-Item -LiteralPath $pending -Destination $target -Force
+        return $target
+    }
+    finally {
+        if (Test-Path -LiteralPath $pending -PathType Leaf) { Remove-Item -LiteralPath $pending -Force }
+    }
+}
 
 function Read-ReleaseVersion([string]$Contents) {
     $values = @{}
@@ -63,8 +223,7 @@ function Update-Project([bool]$Requested) {
     }
     if (!$shouldUpdate) { Write-Host 'Using the installed dashboard files.'; return }
     if (Test-Path -LiteralPath (Join-Path $ProjectDirectory '.git')) {
-        $git = (Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-        if (!$git) { throw 'This folder is a Git checkout. Install Git for Windows to update it.' }
+        $git = Ensure-Dependency 'git.exe' 'Git for Windows' 'Git.Git'
         $origin = & $git -C $ProjectDirectory config --local --get remote.origin.url
         if ($LASTEXITCODE -ne 0 -or ($origin -replace '\.git/?$|/$', '') -ne ($repository -replace '\.git$', '')) {
             throw 'The destination Git checkout has a different origin.'
@@ -152,8 +311,7 @@ try {
         $answer = Read-Host 'Download/update the repository before starting? [y/N]'
         $download = $answer.Trim() -in @('y', 'yes')
     }
-    $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-    if (!$node) { throw 'Install Node.js, then reopen PowerShell.' }
+    $node = Ensure-Dependency 'node.exe' 'Node.js'
     $ProjectDirectory = [IO.Path]::GetFullPath($ProjectDirectory)
     if ($ConfigureFirewall) {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -191,9 +349,8 @@ try {
         }
         if (!$CaddyPath) { $CaddyPath = (Get-Command caddy.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
     }
-    if (!$CaddyPath -or !(Test-Path -LiteralPath $CaddyPath -PathType Leaf)) {
-        throw 'Put the official Windows caddy.exe beside this launcher, set lan.caddy_path, or supply -CaddyPath.'
-    }
+    if ($CaddyPath -and !(Test-Path -LiteralPath $CaddyPath -PathType Leaf)) { throw "The configured Caddy executable was not found: $CaddyPath" }
+    if (!$CaddyPath) { $CaddyPath = Install-BundledCaddy }
     $CaddyPath = (Resolve-Path -LiteralPath $CaddyPath).Path
     $origin = "https://$($lan.address):$($lan.port)"
     if ($lan.port -eq 443) { $origin = "https://$($lan.address)" }
