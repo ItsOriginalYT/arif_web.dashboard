@@ -3,6 +3,14 @@ As I do not know how to fully code (only partially), this project was made mostl
 
 This project is also NOT for public usage. This is just a personal project.
 
+# TAKE NOTE!
+The files in this repository is the source code for the website/webdashboard.
+To host the website on your computer, download the PS1 launcher script.
+It will automagically download, update and manage the files for the website and will start hosting until the script/window/session is terminated.
+
+**The script will download/update the files where it is placed in. Start the file with --custom or -custom or .custom if you want to specify the directory.
+You will only be able to specify the directory in the console.**
+
 # Arif WebDashboard
 
 Self-hosted historical telemetry, simulated and authorized live telemetry, private chat, personal settings, and administration for ADAM-SERVER-1. One Node.js process serves the UI and API. SQLite stores accounts, chat attachments, configuration revisions, profiles, and the audit log.
