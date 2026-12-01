@@ -80,11 +80,21 @@ node server.mjs
 
 ### LAN launcher for Windows
 
-Put the official Windows 64-bit Caddy executable named `caddy.exe` alongside [the LAN launcher](Start-ArifWebDashboard-LAN.ps1), or give the launcher its location with `-CaddyPath`. The launcher pulls GitHub's `default` branch into `I:\IntendedUseStorage\Websites\ArifWebDashboard` and starts the dashboard at `https://192.168.100.63:8765/`. Pass `-LanAddress` if ADAM-SERVER-1 has a different IPv4 address. [Caddy installation](https://caddyserver.com/docs/install#static-binaries)
+Save [the LAN launcher](Start-ArifWebDashboard-LAN.ps1) in the folder where you want the dashboard installed. It checks GitHub's `default` branch and downloads the repository if local `version.yml` is missing, its integer `version` is smaller, or the remote `force-update` flag is true. The legacy remote `always_update` flag also works; `force-update` takes precedence when both are present. The local force flag never triggers an update.
+
+The launcher uses `git pull --ff-only` for Git checkouts and downloads an archive for other installations. Local configuration, accounts and chat data stay in their installation paths. Caddy can be supplied via `lan.caddy_path`, `-CaddyPath`, `caddy.exe`, or the repository's `caddy_windows_amd64.exe`. [Caddy installation](https://caddyserver.com/docs/install#static-binaries)
 
 ~~~powershell
 .\Start-ArifWebDashboard-LAN.ps1
 ~~~
+
+Use `-custom`, `--custom`, `.custom`, or `/custom` after the script name to choose a folder and decide whether to download/update before starting. Choosing no starts the existing installation and skips the remote version check.
+
+~~~powershell
+.\Start-ArifWebDashboard-LAN.ps1 -custom
+~~~
+
+On a computer that lacks the configured LAN address, the launcher uses `https://127.0.0.1:8765/` for local testing. To serve other devices on that computer's network, supply its actual IPv4 address with `-LanAddress`. Keep the launcher open while the dashboard is running.
 
 If the firewall blocks LAN access, run `.\Start-ArifWebDashboard-LAN.ps1 -ConfigureFirewall` once in Administrator PowerShell. It allows TCP 8765 from the local subnet on the Private network profile. Run the launcher normally afterward. On each client device, trust the public root certificate printed by the launcher before signing in. [Caddy local HTTPS](https://caddyserver.com/docs/automatic-https#local-https)
 

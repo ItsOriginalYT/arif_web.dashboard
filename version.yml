@@ -1,7 +1,7 @@
 # version file
 # Tells the system if the version is correct; if it should update or not.
 
-version: 13
+version: 14
 
 # Should the system always update?
-always_update: true
+force-update: true
