@@ -1,3 +1,6 @@
+# The development and maintenance of this project is paused.
+As you can see, this project is currently archived. This shows that this project is currently paused and may be discontinued. This project will only be unarchived in the resuming of the project.
+
 # This is a vibe coded project.
 As I do not know how to fully code (only partially), this project was made mostly with generative AI (ChatGPT 6.1).
 
